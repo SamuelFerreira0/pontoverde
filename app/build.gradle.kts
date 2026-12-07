@@ -33,6 +33,7 @@ android {
 
         // Chave da MapTiler (imagens do mapa), lida no código com BuildConfig.MAPTILER_KEY
         buildConfigField("String", "MAPTILER_KEY", "\"${chaves.getProperty("MAPTILER_KEY", "")}\"")
+        buildConfigField("String", "ORS_KEY", "\"${chaves.getProperty("ORS_KEY", "")}\"")
     }
 
     buildTypes {
@@ -74,6 +75,8 @@ dependencies {
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
     implementation(libs.osmdroid.android)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.gson)
     testImplementation(libs.junit)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

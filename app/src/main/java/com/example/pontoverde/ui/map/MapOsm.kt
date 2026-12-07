@@ -14,13 +14,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.pontoverde.BuildConfig
 import com.example.pontoverde.data.Ecoponto
+import com.example.pontoverde.data.Rota
 import com.example.pontoverde.data.TipoEcoponto
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
 import org.osmdroid.util.MapTileIndex
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 
 /**
  * Imagens do mapa servidas pela MapTiler (plano gratuito), com dados do OpenStreetMap.
@@ -51,6 +54,7 @@ fun MapaOsm(
     latitude: Double,
     longitude: Double,
     pedidoCentrar: Int,
+    rota: Rota?,
     onPinClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -95,12 +99,32 @@ fun MapaOsm(
         }
     }
 
+    // Quando chega uma rota nova, o mapa ajusta o zoom para a mostrar inteira
+    LaunchedEffect(rota) {
+        val pontos = rota?.pontos?.map { GeoPoint(it.latitude, it.longitude) } ?: return@LaunchedEffect
+        if (pontos.size >= 2) {
+            mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(pontos), true, 120)
+        }
+    }
+
     AndroidView(
         factory = { mapView },
         modifier = modifier,
         // Corre sempre que o estado muda (filtro, seleção...): apaga os pins e volta a pô-los
         update = { mapa ->
             mapa.overlays.clear()
+
+            // A linha da rota (por baixo dos pins, por isso é a primeira a ser posta)
+            if (rota != null) {
+                val linha = Polyline(mapa).apply {
+                    setPoints(rota.pontos.map { GeoPoint(it.latitude, it.longitude) })
+                    outlinePaint.color = 0xFF2E7D32.toInt()          // verde da app
+                    outlinePaint.strokeWidth = 12f
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    infoWindow = null                                // tocar na linha não abre balão
+                }
+                mapa.overlays.add(linha)
+            }
 
             ecopontos.forEach { eco ->
                 val tipo = filtro ?: eco.tipos.first()
