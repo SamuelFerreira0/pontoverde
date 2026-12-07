@@ -117,15 +117,15 @@ private fun Ecoponto.paraUi(lat: Double, lon: Double, filtro: TipoEcoponto?): Ec
         tipo = filtro ?: tipos.first(),
         rua = nome ?: "Ecoponto",
         detalhe = tipos.joinToString(" · ") { it.nome },
-        distancia = if (metros >= 1000) "%.1f km".format(metros / 1000) else "${metros.roundToInt()} m",
-        tempoAPe = "${minutosAPe(lat, lon)} min",
+        // Estimativa em linha reta (≈). Quando há rota, o painel mostra os valores reais da API.
+        distancia = if (metros >= 1000) "≈ %.1f km".format(metros / 1000) else "≈ ${metros.roundToInt()} m",
+        tempoAPe = "≈ ${minutosAPe(lat, lon)} min",
         disponivel = true
     )
 }
 
 @Composable
 fun MapScreen(
-    onIniciarRota: () -> Unit = {},
     onSinalizar: () -> Unit = {},
     onCentrar: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -137,7 +137,8 @@ fun MapScreen(
         estado = estado,
         onFiltro = viewModel::alterarFiltro,
         onSelecionar = viewModel::selecionar,
-        onIniciarRota = onIniciarRota,
+        onIniciarRota = viewModel::iniciarRota,     // aviso de ação → ViewModel (pede a rota à API)
+        onTerminarRota = viewModel::terminarRota,   // aviso de ação → ViewModel (apaga a rota)
         onSinalizar = onSinalizar,
         onCentrar = onCentrar,
         modifier = modifier
@@ -151,6 +152,7 @@ private fun MapContent(
     onFiltro: (TipoEcoponto) -> Unit,
     onSelecionar: (String) -> Unit,
     onIniciarRota: () -> Unit,
+    onTerminarRota: () -> Unit,
     onSinalizar: () -> Unit,
     onCentrar: () -> Unit,
     modifier: Modifier = Modifier
@@ -204,6 +206,7 @@ private fun MapContent(
                     latitude = estado.latitude,
                     longitude = estado.longitude,
                     pedidoCentrar = pedidoCentrar,
+                    rota = estado.rota,
                     onPinClick = onSelecionar,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -254,9 +257,23 @@ private fun MapContent(
                         .padding(horizontal = 5.dp, vertical = 1.dp)
                 )
                 if (selecionado != null) {
+                    val estimativa = selecionado.paraUi(estado.latitude, estado.longitude, estado.filtro)
+                    val rota = estado.rota
+                    // Com rota: distância e tempo REAIS da API. Sem rota: a estimativa em linha reta.
+                    val ui = if (rota != null) {
+                        estimativa.copy(distancia = rota.distanciaTexto, tempoAPe = "${rota.minutos} min")
+                    } else estimativa
+
                     PainelEcoponto(
-                        selecionado.paraUi(estado.latitude, estado.longitude, estado.filtro),
-                        onIniciarRota, onSinalizar
+                        ecoponto = ui,
+                        textoRota = when {
+                            estado.aCarregarRota -> "A calcular..."
+                            rota != null -> "Terminar rota"
+                            else -> "Iniciar rota"
+                        },
+                        onBotaoRota = if (rota != null) onTerminarRota else onIniciarRota,
+                        erroRota = estado.erroRota,
+                        onSinalizar = onSinalizar
                     )
                 }
             }
@@ -423,7 +440,9 @@ private fun ChipFiltro(tipo: TipoEcoponto, selecionado: Boolean, onClick: () -> 
 @Composable
 private fun PainelEcoponto(
     ecoponto: EcopontoUi,
-    onIniciarRota: () -> Unit,
+    textoRota: String,          // "Iniciar rota", "A calcular..." ou "Terminar rota"
+    onBotaoRota: () -> Unit,
+    erroRota: String?,          // mensagem de erro do pedido, se houver
     onSinalizar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -495,9 +514,14 @@ private fun PainelEcoponto(
             Dado(Icons.AutoMirrored.Outlined.DirectionsWalk, ecoponto.tempoAPe, "a pé", Modifier.weight(1f))
         }
 
+        if (erroRota != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(erroRota, color = Color(0xFFC62828), fontSize = 11.sp)
+        }
+
         Spacer(Modifier.height(12.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BotaoPainel("Iniciar rota", Icons.Outlined.NearMe, true, onIniciarRota, Modifier.weight(0.9f))
+            BotaoPainel(textoRota, Icons.Outlined.NearMe, true, onBotaoRota, Modifier.weight(0.9f))
             BotaoPainel("Sinalizar problema", Icons.Outlined.ReportProblem, false, onSinalizar, Modifier.weight(1.25f))
         }
     }
@@ -560,7 +584,8 @@ private fun MapScreenPreview() {
                     Ecoponto("vdc-003", "Lidl (Volta)", 41.6950, -8.8430, listOf(TipoEcoponto.VOLTA))
                 )
             ),
-            onFiltro = {}, onSelecionar = {}, onIniciarRota = {}, onSinalizar = {}, onCentrar = {}
+            onFiltro = {}, onSelecionar = {}, onIniciarRota = {}, onTerminarRota = {},
+            onSinalizar = {}, onCentrar = {}
         )
     }
 }
