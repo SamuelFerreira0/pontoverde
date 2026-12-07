@@ -6,7 +6,7 @@ import com.example.pontoverde.data.remote.OrsCliente
 import com.example.pontoverde.data.remote.PedidoRotaDto
 
 /**
- * Vai buscar rotas a pé ao OpenRouteService.
+ * Vai buscar rotas (a pé ou de carro) ao OpenRouteService.
  * É o único que sabe que as rotas vêm desta API: o ViewModel só recebe uma Rota.
  */
 class RotaRepository(
@@ -15,14 +15,15 @@ class RotaRepository(
 ) {
 
     /**
-     * Pede a rota a pé entre dois pontos.
+     * Pede a rota entre dois pontos, no modo escolhido (a pé ou de carro).
      * - suspend: espera pela internet sem bloquear o ecrã.
      * - Se não houver internet, a chave estiver errada ou a resposta vier vazia, lança um erro,
      *   que o ViewModel apanha e mostra ao utilizador.
      */
     suspend fun obterRota(
         latPartida: Double, lonPartida: Double,
-        latChegada: Double, lonChegada: Double
+        latChegada: Double, lonChegada: Double,
+        modo: ModoTransporte
     ): Rota {
         // 1. Montar o pedido. ATENÇÃO: o OpenRouteService quer [longitude, latitude].
         val pedido = PedidoRotaDto(
@@ -33,7 +34,7 @@ class RotaRepository(
         )
 
         // 2. Fazer o POST (o Retrofit envia o JSON e converte a resposta).
-        val resposta = api.obterRota(chave, pedido)
+        val resposta = api.obterRota(modo.perfilOrs, chave, pedido)
 
         // 3. Ficar com o primeiro (e único) percurso.
         val percurso = resposta.percursos?.firstOrNull()

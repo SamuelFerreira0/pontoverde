@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pontoverde.data.Ecoponto
+import com.example.pontoverde.data.ModoTransporte
 import com.example.pontoverde.data.TipoEcoponto
 import com.example.pontoverde.ui.theme.PontoverdeTheme
 import com.example.pontoverde.viewmodel.MapUiState
@@ -126,6 +127,8 @@ private fun Ecoponto.paraUi(lat: Double, lon: Double, filtro: TipoEcoponto?): Ec
 
 @Composable
 fun MapScreen(
+    filtroPedido: TipoEcoponto? = null,      // tipo vindo do Resultado da câmara (null = nenhum)
+    onFiltroAplicado: () -> Unit = {},       // avisa o NavHost de que o pedido já foi usado
     onSinalizar: () -> Unit = {},
     onCentrar: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -133,12 +136,21 @@ fun MapScreen(
 ) {
     val estado by viewModel.estado.collectAsState()
 
+    // Se o mapa foi aberto a partir do Resultado, aplica o filtro do objeto uma vez
+    LaunchedEffect(filtroPedido) {
+        if (filtroPedido != null) {
+            viewModel.definirFiltro(filtroPedido)
+            onFiltroAplicado()
+        }
+    }
+
     MapContent(
         estado = estado,
         onFiltro = viewModel::alterarFiltro,
         onSelecionar = viewModel::selecionar,
         onIniciarRota = viewModel::iniciarRota,     // aviso de ação → ViewModel (pede a rota à API)
         onTerminarRota = viewModel::terminarRota,   // aviso de ação → ViewModel (apaga a rota)
+        onModo = viewModel::alterarModo,            // aviso de ação → ViewModel (a pé / carro)
         onSinalizar = onSinalizar,
         onCentrar = onCentrar,
         modifier = modifier
@@ -153,6 +165,7 @@ private fun MapContent(
     onSelecionar: (String) -> Unit,
     onIniciarRota: () -> Unit,
     onTerminarRota: () -> Unit,
+    onModo: (ModoTransporte) -> Unit,
     onSinalizar: () -> Unit,
     onCentrar: () -> Unit,
     modifier: Modifier = Modifier
@@ -243,6 +256,19 @@ private fun MapContent(
                         ChipFiltro(tipo, estado.filtro == tipo) { onFiltro(tipo) }
                     }
                 }
+                // Aviso curto, por exemplo quando o tipo do objeto ainda não tem ecopontos no mapa
+                estado.aviso?.let { aviso ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        aviso,
+                        fontSize = 11.sp,
+                        color = Texto,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .background(AmareloClaro, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             // Atribuição obrigatória (dados do OpenStreetMap, imagens da MapTiler), logo acima do painel
@@ -260,9 +286,12 @@ private fun MapContent(
                     val estimativa = selecionado.paraUi(estado.latitude, estado.longitude, estado.filtro)
                     val rota = estado.rota
                     // Com rota: distância e tempo REAIS da API. Sem rota: a estimativa em linha reta.
-                    val ui = if (rota != null) {
-                        estimativa.copy(distancia = rota.distanciaTexto, tempoAPe = "${rota.minutos} min")
-                    } else estimativa
+                    // De carro não há estimativa de tempo (os 80 m/min só servem a pé).
+                    val ui = when {
+                        rota != null -> estimativa.copy(distancia = rota.distanciaTexto, tempoAPe = "${rota.minutos} min")
+                        estado.modo == ModoTransporte.CARRO -> estimativa.copy(tempoAPe = "—")
+                        else -> estimativa
+                    }
 
                     PainelEcoponto(
                         ecoponto = ui,
@@ -273,6 +302,8 @@ private fun MapContent(
                         },
                         onBotaoRota = if (rota != null) onTerminarRota else onIniciarRota,
                         erroRota = estado.erroRota,
+                        modo = estado.modo,
+                        onModo = onModo,
                         onSinalizar = onSinalizar
                     )
                 }
@@ -443,6 +474,8 @@ private fun PainelEcoponto(
     textoRota: String,          // "Iniciar rota", "A calcular..." ou "Terminar rota"
     onBotaoRota: () -> Unit,
     erroRota: String?,          // mensagem de erro do pedido, se houver
+    modo: ModoTransporte,       // a pé ou de carro
+    onModo: (ModoTransporte) -> Unit,
     onSinalizar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -511,8 +544,15 @@ private fun PainelEcoponto(
                 Modifier.padding(horizontal = 13.dp).size(width = 1.dp, height = 27.dp)
                     .background(Color(0xFFD9DDD7))
             )
-            Dado(Icons.AutoMirrored.Outlined.DirectionsWalk, ecoponto.tempoAPe, "a pé", Modifier.weight(1f))
+            if (modo == ModoTransporte.A_PE) {
+                Dado(Icons.AutoMirrored.Outlined.DirectionsWalk, ecoponto.tempoAPe, "a pé", Modifier.weight(1f))
+            } else {
+                Dado(Icons.Outlined.DirectionsCar, ecoponto.tempoAPe, "de carro", Modifier.weight(1f))
+            }
         }
+
+        Spacer(Modifier.height(10.dp))
+        SeletorModo(modo, onModo)
 
         if (erroRota != null) {
             Spacer(Modifier.height(8.dp))
@@ -524,6 +564,51 @@ private fun PainelEcoponto(
             BotaoPainel(textoRota, Icons.Outlined.NearMe, true, onBotaoRota, Modifier.weight(0.9f))
             BotaoPainel("Sinalizar problema", Icons.Outlined.ReportProblem, false, onSinalizar, Modifier.weight(1.25f))
         }
+    }
+}
+
+/** Escolher "A pé" ou "Carro": dois botões lado a lado, o escolhido a verde. */
+@Composable
+private fun SeletorModo(modo: ModoTransporte, onModo: (ModoTransporte) -> Unit) {
+    val forma = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(Color(0xFFF5F7F3), forma)
+            .padding(3.dp)
+    ) {
+        OpcaoModo("A pé", Icons.AutoMirrored.Outlined.DirectionsWalk, modo == ModoTransporte.A_PE,
+            { onModo(ModoTransporte.A_PE) }, Modifier.weight(1f))
+        OpcaoModo("Carro", Icons.Outlined.DirectionsCar, modo == ModoTransporte.CARRO,
+            { onModo(ModoTransporte.CARRO) }, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun OpcaoModo(
+    texto: String,
+    icone: ImageVector,
+    escolhido: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val forma = RoundedCornerShape(15.dp)
+    Row(
+        modifier = modifier
+            .height(34.dp)
+            .clip(forma)
+            .background(if (escolhido) Color(0xFFE2F2E4) else Color.Transparent, forma)
+            .clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icone, null, tint = if (escolhido) VerdeEscuro else Cinza, modifier = Modifier.size(18.dp))
+        Text(
+            texto,
+            color = if (escolhido) VerdeEscuro else Cinza,
+            fontSize = 12.sp,
+            fontWeight = if (escolhido) FontWeight.Bold else FontWeight.Normal
+        )
     }
 }
 
@@ -585,7 +670,7 @@ private fun MapScreenPreview() {
                 )
             ),
             onFiltro = {}, onSelecionar = {}, onIniciarRota = {}, onTerminarRota = {},
-            onSinalizar = {}, onCentrar = {}
+            onModo = {}, onSinalizar = {}, onCentrar = {}
         )
     }
 }
