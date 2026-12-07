@@ -3,6 +3,15 @@ package com.example.pontoverde.data
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+/**
+ * Como o utilizador vai até ao ecoponto.
+ * perfilOrs = o nome que o OpenRouteService usa no endereço do pedido.
+ */
+enum class ModoTransporte(val perfilOrs: String) {
+    A_PE("foot-walking"),
+    CARRO("driving-car")
+}
+
 /** Um ponto no mapa. */
 data class Coordenada(
     val latitude: Double,
@@ -10,15 +19,15 @@ data class Coordenada(
 )
 
 /**
- * A rota a pé até um ecoponto, como a app a usa.
+ * A rota até um ecoponto, como a app a usa.
  * Vem do OpenRouteService, mas o resto da app não sabe isso: só conhece esta ficha.
  */
 data class Rota(
     val pontos: List<Coordenada>,   // a linha da rota, pelas ruas, do início ao fim
-    val distanciaMetros: Double,    // distância real a pé
-    val duracaoSegundos: Double     // tempo real a pé
+    val distanciaMetros: Double,    // distância real (a pé ou de carro)
+    val duracaoSegundos: Double     // tempo real (a pé ou de carro)
 ) {
-    /** Minutos a pé, arredondados para cima, no mínimo 1. */
+    /** Minutos de viagem, arredondados para cima, no mínimo 1. */
     val minutos: Int
         get() = ceil(duracaoSegundos / 60.0).toInt().coerceAtLeast(1)
 

@@ -6,10 +6,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pontoverde.data.Ecoponto
 import com.example.pontoverde.data.EcopontoRepository
+import com.example.pontoverde.data.ModoTransporte
 import com.example.pontoverde.data.Rota
 import com.example.pontoverde.data.RotaRepository
 import com.example.pontoverde.data.TipoEcoponto
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,9 +33,11 @@ data class MapUiState(
     val longitude: Double = LON_TESTE,
     val erro: Boolean = false,
     // --- Rota (CP3) ---
+    val modo: ModoTransporte = ModoTransporte.A_PE,   // a pé ou de carro
     val rota: Rota? = null,                 // a rota real até ao ecoponto selecionado (null = sem rota)
     val aCarregarRota: Boolean = false,     // true enquanto se espera pela resposta da API
-    val erroRota: String? = null            // mensagem a mostrar se o pedido falhar
+    val erroRota: String? = null,           // mensagem a mostrar se o pedido falhar
+    val aviso: String? = null               // aviso curto sobre o filtro (ex.: tipo sem ecopontos)
 ) {
     /** Ecopontos que passam no filtro escolhido. */
     val visiveis: List<Ecoponto>
@@ -58,6 +62,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val rotaRepositorio = RotaRepository()
 
     private val _estado = MutableStateFlow(MapUiState())
+
+    // O pedido de rota em curso, para o poder cancelar se o utilizador mudar de ideias
+    private var pedidoRota: Job? = null
     val estado: StateFlow<MapUiState> = _estado.asStateFlow()
 
     init {
@@ -75,25 +82,59 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Toca num filtro: liga-o; se já estava ligado, desliga-o. A rota antiga deixa de servir. */
     fun alterarFiltro(tipo: TipoEcoponto) {
+        cancelarPedidoRota()
         _estado.update {
             it.copy(
                 filtro = if (it.filtro == tipo) null else tipo,
                 selecionadoId = null,
                 rota = null,
-                erroRota = null
+                erroRota = null,
+                aviso = null
+            )
+        }
+    }
+
+    /**
+     * Vindo do Resultado da câmara: liga ESTE filtro (sem o desligar, ao contrário do alterarFiltro).
+     * O painel passa a mostrar o ecoponto mais próximo desse tipo.
+     * Se ainda não houver ecopontos desse tipo no mapa (ex.: pilhão), mostra todos e avisa.
+     */
+    fun definirFiltro(tipo: TipoEcoponto) {
+        cancelarPedidoRota()
+        _estado.update {
+            val existe = tipo in it.tiposDisponiveis
+            it.copy(
+                filtro = if (existe) tipo else null,
+                selecionadoId = null,
+                rota = null,
+                erroRota = null,
+                aviso = if (existe) null
+                else "Ainda não há ecopontos deste tipo no mapa. A mostrar todos."
             )
         }
     }
 
     /** Toca num pin. Se for outro ecoponto, a rota antiga deixa de servir. */
     fun selecionar(id: String) {
-        _estado.update {
-            if (it.selecionadoId == id) it
-            else it.copy(selecionadoId = id, rota = null, erroRota = null)
-        }
+        if (_estado.value.selecionadoId == id) return
+        cancelarPedidoRota()
+        _estado.update { it.copy(selecionadoId = id, rota = null, erroRota = null) }
     }
 
-    /** "Iniciar rota": pede ao OpenRouteService a rota a pé até ao ecoponto selecionado. */
+    /**
+     * Escolhe "A pé" ou "Carro". Se já havia rota (ou um pedido a meio),
+     * pede logo a rota no novo modo, porque a rota antiga deixou de servir.
+     */
+    fun alterarModo(novo: ModoTransporte) {
+        val atual = _estado.value
+        if (atual.modo == novo) return
+        val pedirDeNovo = atual.rota != null || atual.aCarregarRota
+        cancelarPedidoRota()
+        _estado.update { it.copy(modo = novo, rota = null, erroRota = null) }
+        if (pedirDeNovo) iniciarRota()
+    }
+
+    /** "Iniciar rota": pede ao OpenRouteService a rota (a pé ou de carro) até ao ecoponto selecionado. */
     fun iniciarRota() {
         val atual = _estado.value
         val destino = atual.selecionado ?: return   // sem ecoponto, não há rota
@@ -103,11 +144,12 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
         // Corrotina: o pedido à internet corre sem bloquear o ecrã.
         // viewModelScope: se o ViewModel for destruído, o pedido é cancelado sozinho.
-        viewModelScope.launch {
+        pedidoRota = viewModelScope.launch {
             try {
                 val rota = rotaRepositorio.obterRota(
                     latPartida = atual.latitude, lonPartida = atual.longitude,
-                    latChegada = destino.latitude, lonChegada = destino.longitude
+                    latChegada = destino.latitude, lonChegada = destino.longitude,
+                    modo = atual.modo
                 )
                 _estado.update { it.copy(rota = rota, aCarregarRota = false) }
             } catch (e: CancellationException) {
@@ -133,6 +175,17 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     /** "Terminar rota": apaga a rota do mapa. */
     fun terminarRota() {
+        cancelarPedidoRota()
         _estado.update { it.copy(rota = null, erroRota = null) }
+    }
+
+    /**
+     * Cancela um pedido de rota que ainda não respondeu.
+     * Sem isto, a resposta de um pedido antigo podia chegar depois e mostrar a rota errada.
+     */
+    private fun cancelarPedidoRota() {
+        pedidoRota?.cancel()
+        pedidoRota = null
+        _estado.update { it.copy(aCarregarRota = false) }
     }
 }
