@@ -1,7 +1,8 @@
 package com.example.pontoverde.viewmodel
 
 import android.util.Log
-import androidx.lifecycle.ViewModel
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pontoverde.data.HistoryRepository
 import com.example.pontoverde.data.LabelMapper
@@ -13,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 sealed interface ResultUiState {
     data object Empty : ResultUiState
@@ -23,15 +26,19 @@ sealed interface ResultUiState {
         val saving: Boolean = false,
         val saved: Boolean = false,
         val saveError: Boolean = false,
-        val total: Long? = null,
+        val total: Int? = null,
+        val pending: Int = 0,
         val totalError: Boolean = false,
     ) : ResultUiState
     data class NotRecognized(val photoPath: String) : ResultUiState
 }
 
-class ResultViewModel : ViewModel() {
+class ResultViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val repository = HistoryRepository()
+    private val repository = HistoryRepository(application)
+
+    // Só uma sincronização de cada vez
+    private val syncMutex = Mutex()
 
     private val _uiState = MutableStateFlow<ResultUiState>(ResultUiState.Empty)
     val uiState: StateFlow<ResultUiState> = _uiState.asStateFlow()
@@ -44,7 +51,7 @@ class ResultViewModel : ViewModel() {
         }
         val id = repository.newId()
         _uiState.value = ResultUiState.Recognized(scan.photoPath, waste, id)
-        loadTotal(id)
+        refresh(id)
     }
 
     fun save() {
@@ -55,7 +62,7 @@ class ResultViewModel : ViewModel() {
             try {
                 repository.save(state.id, state.waste)
                 updateScan(state.id) { it.copy(saving = false, saved = true) }
-                loadTotal(state.id)
+                refresh(state.id)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -65,17 +72,31 @@ class ResultViewModel : ViewModel() {
         }
     }
 
-    private fun loadTotal(id: String) {
+    // Mostra logo o que há no telemóvel, sincroniza com o Firestore e atualiza os números
+    private fun refresh(id: String) {
         viewModelScope.launch {
+            loadCounts(id)
             try {
-                val total = repository.count()
-                updateScan(id) { it.copy(total = total, totalError = false) }
+                syncMutex.withLock { repository.sync() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("Historico", "Falha ao ler", e)
-                updateScan(id) { it.copy(totalError = true) }
+                Log.e("Historico", "Sincronização falhou", e)
             }
+            loadCounts(id)
+        }
+    }
+
+    private suspend fun loadCounts(id: String) {
+        try {
+            val total = repository.count()
+            val pending = repository.pendingCount()
+            updateScan(id) { it.copy(total = total, pending = pending, totalError = false) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("Historico", "Falha ao ler", e)
+            updateScan(id) { it.copy(totalError = true) }
         }
     }
 

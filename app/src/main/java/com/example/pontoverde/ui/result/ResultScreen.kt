@@ -227,6 +227,8 @@ private fun RecognizedBody(
             state.saveError -> "Não foi possível guardar. Tenta outra vez."
             state.totalError -> "Não foi possível ler o histórico."
             state.total == null -> "A carregar o histórico..."
+            state.pending > 0 ->
+                "Registos no teu histórico: ${state.total} (${state.pending} por sincronizar)"
             else -> "Registos no teu histórico: ${state.total}"
         },
         fontSize = 12.sp,
