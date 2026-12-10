@@ -202,7 +202,7 @@ private fun RecognizedBody(
     Spacer(Modifier.height(12.dp))
     OutlinedButton(
         onClick = onSave,
-        enabled = !state.saved,
+        enabled = !state.saved && !state.saving,
         modifier = Modifier.fillMaxWidth().height(52.dp),
         shape = RoundedCornerShape(26.dp),
         border = BorderStroke(1.5.dp, if (state.saved) EcoColors.Outline else EcoColors.Green),
@@ -213,12 +213,27 @@ private fun RecognizedBody(
     ) {
         if (state.saved) {
             Text("Guardado ✓", fontWeight = FontWeight.Bold)
+        } else if (state.saving) {
+            Text("A guardar...", fontWeight = FontWeight.Bold)
         } else {
             Icon(Icons.Outlined.BookmarkAdd, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(8.dp))
             Text("Guardar no histórico", fontWeight = FontWeight.Bold)
         }
     }
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = when {
+            state.saveError -> "Não foi possível guardar. Tenta outra vez."
+            state.totalError -> "Não foi possível ler o histórico."
+            state.total == null -> "A carregar o histórico..."
+            else -> "Registos no teu histórico: ${state.total}"
+        },
+        fontSize = 12.sp,
+        color = EcoColors.TextMuted,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
         Text("Não é isto? ", fontSize = 12.sp, color = EcoColors.TextMuted)
@@ -431,7 +446,7 @@ private val previewWaste = WasteInfo(
 @Composable
 private fun ResultRecognizedPreview() {
     PontoverdeTheme {
-        ResultContent(ResultUiState.Recognized("", previewWaste), {}, {}, {}, {})
+        ResultContent(ResultUiState.Recognized("", previewWaste, ""), {}, {}, {}, {})
     }
 }
 
@@ -439,7 +454,7 @@ private fun ResultRecognizedPreview() {
 @Composable
 private fun ResultSavedPreview() {
     PontoverdeTheme {
-        ResultContent(ResultUiState.Recognized("", previewWaste, saved = true), {}, {}, {}, {})
+        ResultContent(ResultUiState.Recognized("", previewWaste, "", saved = true), {}, {}, {}, {})
     }
 }
 
