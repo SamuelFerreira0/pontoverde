@@ -34,6 +34,7 @@ import com.example.pontoverde.ui.settings.AccountSettingsScreen
 import com.example.pontoverde.viewmodel.AuthEvento
 import com.example.pontoverde.viewmodel.AuthViewModel
 import com.example.pontoverde.viewmodel.ResultViewModel
+import com.example.pontoverde.ui.report.ReportHistoryScreen
 
 @Composable
 fun PontoVerdeNavHost(modifier: Modifier = Modifier) {
@@ -147,7 +148,13 @@ fun PontoVerdeNavHost(modifier: Modifier = Modifier) {
                 MapScreen(onSinalizar = { navController.irParaSeparador(Rotas.REPORTAR) })
             }
             composable(Rotas.PERFIL) {
-                ProfileScreen(onSettings = { navController.navigate(Rotas.DEFINICOES) })
+                ProfileScreen(
+                    onSettings = { navController.navigate(Rotas.DEFINICOES) },
+                    // Abre o histórico dos reportes do utilizador.
+                    onVerReportes = { navController.navigate(Rotas.REPORTES) },
+                    // Depois de terminar sessão, volta ao início e apaga a pilha de ecrãs.
+                    onSair = { navController.irParaEntrada() },
+                )
             }
             composable(Rotas.REPORTAR) {
                 ReportScreen(
@@ -178,6 +185,10 @@ fun PontoVerdeNavHost(modifier: Modifier = Modifier) {
             composable(Rotas.DEFINICOES) {
                 AccountSettingsScreen(onBack = { navController.popBackStack() })
             }
+            // Histórico dos reportes que o utilizador enviou.
+            composable(Rotas.REPORTES) {
+                ReportHistoryScreen(onBack = { navController.popBackStack() })
+            }
         }
     }
 }
@@ -195,5 +206,12 @@ private fun NavHostController.irParaSeparador(rota: String) {
 private fun NavHostController.irParaPermissoes() {
     navigate(Rotas.PERMISSOES) {
         popUpTo(Rotas.BOAS_VINDAS) { inclusive = true }
+    }
+}
+
+/** Depois de terminar sessão: vai às boas-vindas e apaga todos os ecrãs da pilha. */
+private fun NavHostController.irParaEntrada() {
+    navigate(Rotas.BOAS_VINDAS) {
+        popUpTo(graph.id) { inclusive = true }
     }
 }

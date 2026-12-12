@@ -18,6 +18,8 @@ object Rotas {
     const val REPORT_ENVIADO = "report_enviado"
     const val DEFINICOES = "definicoes"
 
+    const val REPORTES = "reportes"
+
     /** Rotas que mostram a barra de baixo. */
     val barraInferior = listOf(CAMARA, MAPA, PERFIL, REPORTAR)
 }

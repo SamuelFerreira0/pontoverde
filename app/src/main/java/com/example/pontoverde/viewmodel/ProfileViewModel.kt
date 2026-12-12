@@ -1,11 +1,13 @@
 package com.example.pontoverde.viewmodel
 
+// Imports: ícones e cores dos dados fictícios, o ViewModel, o estado e o repositório da autenticação.
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.LocalDrink
 import androidx.compose.material.icons.outlined.WineBar
 import androidx.lifecycle.ViewModel
+import com.example.pontoverde.data.AuthRepository
 import com.example.pontoverde.ui.profile.BinStat
 import com.example.pontoverde.ui.profile.RecyclingActivity
 import com.example.pontoverde.ui.theme.EcoColors
@@ -14,7 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
-// Tudo o que o ecrã de perfil mostra, num único objeto.
+// Estado do ecrã de perfil: tudo o que ele mostra, num único objeto.
 data class ProfileUiState(
     val userName: String = "Ana Martins",
     val email: String = "jgmeirafaria@gmail.com",
@@ -23,8 +25,12 @@ data class ProfileUiState(
     val showEmpty: Boolean = false,
 )
 
-class ProfileViewModel : ViewModel() {
+// ViewModel do Perfil: guarda o estado do ecrã e as ações que o utilizador pode fazer.
+class ProfileViewModel(
+    private val autenticacao: AuthRepository = AuthRepository()
+) : ViewModel() {
 
+    // O estado muda aqui dentro (privado); o ecrã só vê a versão que não se pode alterar.
     private val _uiState = MutableStateFlow(ProfileUiState())
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
@@ -32,9 +38,15 @@ class ProfileViewModel : ViewModel() {
     fun toggleEmpty() {
         _uiState.update { it.copy(showEmpty = !it.showEmpty) }
     }
+
+    // Ação do ecrã: termina a sessão no Firebase.
+    // A navegação para o início não é feita aqui: quem usa o ecrã (o NavHost) trata disso.
+    fun terminarSessao() {
+        autenticacao.sair()
+    }
 }
 
-// Dados fictícios por agora; mais tarde vêm do Room.
+// Dados fictícios das barras do mês. Mais tarde vêm do histórico.
 private val sampleStats = listOf(
     BinStat("Amarelo", 12, EcoColors.Yellow),
     BinStat("Azul", 7, EcoColors.Blue),
@@ -42,6 +54,7 @@ private val sampleStats = listOf(
     BinStat("Pilhão", 1, EcoColors.Red),
 )
 
+// Dados fictícios da lista de atividade. Mais tarde vêm do Room.
 private val sampleActivities = listOf(
     RecyclingActivity(
         title = "Garrafa de plástico",
