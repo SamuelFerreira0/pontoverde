@@ -38,6 +38,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -59,6 +60,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pontoverde.ui.theme.EcoBottomBar
 import com.example.pontoverde.ui.theme.EcoColors
@@ -91,13 +93,18 @@ fun ReportScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
 
+    // Quando o envio termina com sucesso, avisa quem usa o ecrã (o NavHost passa para "Report enviado").
+    LaunchedEffect(state.enviado) {
+        if (state.enviado) onSubmit(state.selected, state.description)
+    }
+
     ReportContent(
         state = state,
         onProblemSelected = viewModel::onProblemSelected,
         onDescriptionChange = viewModel::onDescriptionChange,
         onUseNearest = onUseNearest,
         onAddPhoto = onAddPhoto,
-        onSubmit = { onSubmit(state.selected, state.description) },
+        onSubmit = viewModel::enviar,
         modifier = modifier,
     )
 }
@@ -116,6 +123,7 @@ private fun ReportContent(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp, vertical = 12.dp),
     ) {
@@ -213,6 +221,7 @@ private fun ReportContent(
         // ---- Submit ---------------------------------------------------------
         Button(
             onClick = onSubmit,
+            enabled = !state.aEnviar,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)
@@ -235,11 +244,24 @@ private fun ReportContent(
             )
             Spacer(Modifier.size(10.dp))
             Text(
-                text = "Enviar sinalização",
+                text = if (state.aEnviar) "A enviar..." else "Enviar sinalização",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
             )
         }
+
+        // Mensagem de erro, só aparece se o envio falhar.
+        state.erro?.let { mensagem ->
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = mensagem,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
+                fontSize = 12.sp,
+                color = EcoColors.RedDark,
+            )
+        }
+
     }
 }
 
