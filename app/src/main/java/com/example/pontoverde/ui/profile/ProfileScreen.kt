@@ -55,6 +55,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.statusBarsPadding
 // Permite a um composable obter o seu ViewModel com viewModel().
 import androidx.lifecycle.viewmodel.compose.viewModel
 // Peças do tema da app: cores, cabeçalho, estilo dos cartões, barra inferior e tema da pré-visualização.
@@ -129,7 +130,7 @@ private fun ProfileContent(
 
     // Lista deslizante que organiza o ecrã todo, com um item por bloco.
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.statusBarsPadding(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

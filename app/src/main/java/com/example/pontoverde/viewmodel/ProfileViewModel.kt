@@ -11,6 +11,7 @@ import com.example.pontoverde.data.AuthRepository
 import com.example.pontoverde.ui.profile.BinStat
 import com.example.pontoverde.ui.profile.RecyclingActivity
 import com.example.pontoverde.ui.theme.EcoColors
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,12 +28,31 @@ data class ProfileUiState(
 
 // ViewModel do Perfil: guarda o estado do ecrã e as ações que o utilizador pode fazer.
 class ProfileViewModel(
-    private val autenticacao: AuthRepository = AuthRepository()
+    private val autenticacao: AuthRepository = AuthRepository(),
+    private val firebaseAuth: FirebaseAuth = FirebaseAuth.getInstance()
 ) : ViewModel() {
 
     // O estado muda aqui dentro (privado); o ecrã só vê a versão que não se pode alterar.
-    private val _uiState = MutableStateFlow(ProfileUiState())
+    // O nome e o email começam vazios e são preenchidos pelo utilizador com sessão iniciada.
+    private val _uiState = MutableStateFlow(ProfileUiState(userName = "", email = ""))
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
+
+    // Ouve o Firebase: avisa logo ao começar e sempre que alguém entra ou sai.
+    // Assim o Perfil mostra sempre o nome e o email de quem tem a sessão iniciada.
+    private val ouvinteDoUtilizador = FirebaseAuth.AuthStateListener { fa ->
+        val utilizador = fa.currentUser
+        _uiState.update {
+            it.copy(
+                userName = utilizador?.displayName?.takeIf { nome -> nome.isNotBlank() } ?: "Utilizador",
+                email = utilizador?.email.orEmpty(),
+            )
+        }
+    }
+
+    // Assim que o ViewModel nasce, começa a ouvir o utilizador.
+    init {
+        firebaseAuth.addAuthStateListener(ouvinteDoUtilizador)
+    }
 
     // Ação do ecrã: alterna entre a lista e o estado vazio.
     fun toggleEmpty() {
@@ -43,6 +63,11 @@ class ProfileViewModel(
     // A navegação para o início não é feita aqui: quem usa o ecrã (o NavHost) trata disso.
     fun terminarSessao() {
         autenticacao.sair()
+    }
+
+    // Quando o ViewModel é destruído, deixa de ouvir o Firebase.
+    override fun onCleared() {
+        firebaseAuth.removeAuthStateListener(ouvinteDoUtilizador)
     }
 }
 
