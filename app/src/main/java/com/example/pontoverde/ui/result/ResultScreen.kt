@@ -81,6 +81,8 @@ fun ResultScreen(
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    // Sensor (Checkpoint 4): abanar o telemóvel faz o mesmo que "Tentar outra vez"
+    AoAgitar(onAgitar = onTentarOutraVez)
     ResultContent(
         state = state,
         onBack = onBack,
