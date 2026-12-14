@@ -30,7 +30,7 @@ interface OrsApi {
 /** Cria a ligação à API uma só vez e reaproveita-a. */
 object OrsCliente {
 
-    // O endereço antigo (api.openrouteservice.org) foi descontinuado e responde 410 Gone.
+
     // O OpenRouteService passou para o servidor da HeiGIT, a instituição que o mantém.
     private const val ENDERECO_BASE = "https://api.heigit.org/openrouteservice/"
 

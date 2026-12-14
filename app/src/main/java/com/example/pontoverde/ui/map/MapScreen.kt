@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -151,6 +152,8 @@ fun MapScreen(
         onIniciarRota = viewModel::iniciarRota,     // aviso de ação → ViewModel (pede a rota à API)
         onTerminarRota = viewModel::terminarRota,   // aviso de ação → ViewModel (apaga a rota)
         onModo = viewModel::alterarModo,            // aviso de ação → ViewModel (a pé / carro)
+        onFavorito = viewModel::alternarFavorito,   // ⭐ no painel → ViewModel → Room
+        onSoFavoritos = viewModel::alternarSoFavoritos, // chip "Favoritos"
         onSinalizar = onSinalizar,
         onCentrar = onCentrar,
         modifier = modifier
@@ -166,6 +169,8 @@ private fun MapContent(
     onIniciarRota: () -> Unit,
     onTerminarRota: () -> Unit,
     onModo: (ModoTransporte) -> Unit,
+    onFavorito: (String) -> Unit,
+    onSoFavoritos: () -> Unit,
     onSinalizar: () -> Unit,
     onCentrar: () -> Unit,
     modifier: Modifier = Modifier
@@ -252,9 +257,23 @@ private fun MapContent(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp)
                 ) {
+                    item { ChipFavoritos(estado.soFavoritos, onSoFavoritos) }
                     items(estado.tiposDisponiveis) { tipo ->
-                        ChipFiltro(tipo, estado.filtro == tipo) { onFiltro(tipo) }
+                        ChipFiltro(tipo, !estado.soFavoritos && estado.filtro == tipo) { onFiltro(tipo) }
                     }
+                }
+                // Filtro "Favoritos" ligado, mas ainda não há nenhum
+                if (estado.soFavoritos && estado.favoritos.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Ainda não tens favoritos. Toca na ⭐ de um ecoponto para o guardar.",
+                        fontSize = 11.sp,
+                        color = Texto,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .background(AmareloClaro, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
                 // Aviso curto, por exemplo quando o tipo do objeto ainda não tem ecopontos no mapa
                 estado.aviso?.let { aviso ->
@@ -304,6 +323,8 @@ private fun MapContent(
                         erroRota = estado.erroRota,
                         modo = estado.modo,
                         onModo = onModo,
+                        eFavorito = selecionado.id in estado.favoritos,
+                        onFavorito = { onFavorito(selecionado.id) },
                         onSinalizar = onSinalizar
                     )
                 }
@@ -442,6 +463,33 @@ private fun BarraPesquisa(onCentrar: () -> Unit, modifier: Modifier = Modifier) 
     }
 }
 
+/** Chip "Favoritos": mostra só os ecopontos marcados com ⭐. */
+@Composable
+private fun ChipFavoritos(ligado: Boolean, onClick: () -> Unit) {
+    val forma = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .height(34.dp)
+            .shadow(2.dp, forma)
+            .background(if (ligado) Color(0xFFE2F2E4) else Color.White.copy(alpha = 0.94f), forma)
+            .border(1.dp, if (ligado) Color(0xFF72AA76) else Color(0xFFDEDBDC), forma)
+            .clip(forma)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(Icons.Filled.Star, null, tint = Color(0xFFF9A825), modifier = Modifier.size(14.dp))
+        Text(
+            "Favoritos",
+            color = if (ligado) VerdeEscuro else Color(0xFF4A464A),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
 @Composable
 private fun ChipFiltro(tipo: TipoEcoponto, selecionado: Boolean, onClick: () -> Unit) {
     val forma = RoundedCornerShape(18.dp)
@@ -476,6 +524,8 @@ private fun PainelEcoponto(
     erroRota: String?,          // mensagem de erro do pedido, se houver
     modo: ModoTransporte,       // a pé ou de carro
     onModo: (ModoTransporte) -> Unit,
+    eFavorito: Boolean,         // este ecoponto está nos favoritos?
+    onFavorito: () -> Unit,     // toque na ⭐
     onSinalizar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -523,6 +573,22 @@ private fun PainelEcoponto(
                 Spacer(Modifier.height(3.dp))
                 Text(ecoponto.detalhe, color = Cinza, fontSize = 11.sp)
             }
+            // ⭐ Favorito: cheia se está guardado, contorno se não está
+            Box(
+                Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(if (eFavorito) AmareloClaro else Color(0xFFF5F7F3))
+                    .clickable(onClick = onFavorito),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (eFavorito) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                    contentDescription = if (eFavorito) "Remover dos favoritos" else "Guardar nos favoritos",
+                    tint = if (eFavorito) Color(0xFFF9A825) else Cinza
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 Modifier.size(42.dp).background(AmareloClaro, RoundedCornerShape(13.dp)),
                 contentAlignment = Alignment.Center
@@ -670,7 +736,7 @@ private fun MapScreenPreview() {
                 )
             ),
             onFiltro = {}, onSelecionar = {}, onIniciarRota = {}, onTerminarRota = {},
-            onModo = {}, onSinalizar = {}, onCentrar = {}
+            onModo = {}, onFavorito = {}, onSoFavoritos = {}, onSinalizar = {}, onCentrar = {}
         )
     }
 }

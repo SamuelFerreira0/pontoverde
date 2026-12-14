@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pontoverde.data.Ecoponto
 import com.example.pontoverde.data.EcopontoRepository
+import com.example.pontoverde.data.FavoritosRepository
 import com.example.pontoverde.data.ModoTransporte
 import com.example.pontoverde.data.Rota
 import com.example.pontoverde.data.RotaRepository
@@ -37,11 +38,15 @@ data class MapUiState(
     val rota: Rota? = null,                 // a rota real até ao ecoponto selecionado (null = sem rota)
     val aCarregarRota: Boolean = false,     // true enquanto se espera pela resposta da API
     val erroRota: String? = null,           // mensagem a mostrar se o pedido falhar
-    val aviso: String? = null               // aviso curto sobre o filtro (ex.: tipo sem ecopontos)
+    val aviso: String? = null,              // aviso curto sobre o filtro (ex.: tipo sem ecopontos)
+    // --- Favoritos (CP4, Room) ---
+    val favoritos: Set<String> = emptySet(),  // ids dos ecopontos marcados com ⭐
+    val soFavoritos: Boolean = false          // filtro "Favoritos" ligado
 ) {
-    /** Ecopontos que passam no filtro escolhido. */
+    /** Ecopontos que passam no filtro escolhido (um tipo, ou só os favoritos). */
     val visiveis: List<Ecoponto>
         get() {
+            if (soFavoritos) return ecopontos.filter { it.id in favoritos }
             val f = filtro ?: return ecopontos
             return ecopontos.filter { f in it.tipos }
         }
@@ -60,6 +65,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repositorio = EcopontoRepository(application)
     private val rotaRepositorio = RotaRepository()
+    private val favoritosRepositorio = FavoritosRepository(application)
 
     private val _estado = MutableStateFlow(MapUiState())
 
@@ -69,14 +75,65 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         carregarEcopontos()
+        observarFavoritos()
     }
 
+    /** Lê os ecopontos da Room (numa corrotina: a Room não deixa ler na thread principal). */
     private fun carregarEcopontos() {
-        try {
-            val lista = repositorio.obterTodos()
-            _estado.update { it.copy(ecopontos = lista) }
-        } catch (e: Exception) {
-            _estado.update { it.copy(erro = true) }
+        viewModelScope.launch {
+            try {
+                val lista = repositorio.obterTodos()
+                _estado.update {
+                    val comLista = it.copy(ecopontos = lista)
+                    // Se veio um filtro da câmara antes de os ecopontos chegarem (ex.: pilhão)
+                    // e não há ecopontos desse tipo, mostra todos e avisa
+                    val filtro = comLista.filtro
+                    if (filtro != null && filtro !in comLista.tiposDisponiveis) {
+                        comLista.copy(
+                            filtro = null,
+                            aviso = "Ainda não há ecopontos deste tipo no mapa. A mostrar todos."
+                        )
+                    } else comLista
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("Ecopontos", "Falhou a leitura dos ecopontos", e)
+                _estado.update { it.copy(erro = true) }
+            }
+        }
+    }
+
+    /** Fica à escuta da tabela "favoritos": sempre que muda, o estado é atualizado sozinho. */
+    private fun observarFavoritos() {
+        viewModelScope.launch {
+            favoritosRepositorio.observarIds().collect { ids ->
+                _estado.update { it.copy(favoritos = ids) }
+            }
+        }
+    }
+
+    /** Toca na ⭐: marca ou desmarca o ecoponto como favorito (escreve na Room). */
+    fun alternarFavorito(id: String) {
+        val jaEraFavorito = id in _estado.value.favoritos
+        viewModelScope.launch {
+            favoritosRepositorio.alternar(id, jaEraFavorito)
+            // Não é preciso mexer no estado aqui: o Flow do observarFavoritos traz a lista nova
+        }
+    }
+
+    /** Chip "Favoritos": mostra só os favoritos (desliga o filtro de tipo), ou volta ao normal. */
+    fun alternarSoFavoritos() {
+        cancelarPedidoRota()
+        _estado.update {
+            it.copy(
+                soFavoritos = !it.soFavoritos,
+                filtro = if (!it.soFavoritos) null else TipoEcoponto.AMARELO,
+                selecionadoId = null,
+                rota = null,
+                erroRota = null,
+                aviso = null
+            )
         }
     }
 
@@ -86,6 +143,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         _estado.update {
             it.copy(
                 filtro = if (it.filtro == tipo) null else tipo,
+                soFavoritos = false,
                 selecionadoId = null,
                 rota = null,
                 erroRota = null,
@@ -102,9 +160,12 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     fun definirFiltro(tipo: TipoEcoponto) {
         cancelarPedidoRota()
         _estado.update {
-            val existe = tipo in it.tiposDisponiveis
+            // Se os ecopontos ainda não chegaram da Room, aceita o filtro;
+            // o carregarEcopontos confirma-o quando a lista chegar
+            val existe = it.ecopontos.isEmpty() || tipo in it.tiposDisponiveis
             it.copy(
                 filtro = if (existe) tipo else null,
+                soFavoritos = false,
                 selecionadoId = null,
                 rota = null,
                 erroRota = null,
