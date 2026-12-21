@@ -1,10 +1,13 @@
 package com.example.pontoverde.viewmodel
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import android.util.Log
 import androidx.camera.core.ImageProxy
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.pontoverde.data.ClassificadorResiduos
 import com.example.pontoverde.data.ScanLabel
 import com.example.pontoverde.data.ScanResult
 import com.google.mlkit.vision.common.InputImage
@@ -27,9 +30,10 @@ sealed interface CameraUiState {
     data class Error(val message: String) : CameraUiState
 }
 
-class CameraViewModel : ViewModel() {
+class CameraViewModel(application: Application) : AndroidViewModel(application) {
 
     private val labeler = ImageLabeling.getClient(ImageLabelerOptions.DEFAULT_OPTIONS)
+    private val classificador by lazy { ClassificadorResiduos.criar(application) }
 
     private val _uiState = MutableStateFlow<CameraUiState>(CameraUiState.Ready)
     val uiState: StateFlow<CameraUiState> = _uiState.asStateFlow()
@@ -69,11 +73,17 @@ class CameraViewModel : ViewModel() {
                 return@launch
             }
 
+            val propria = withContext(Dispatchers.Default) {
+                classificador?.classificar(photo).orEmpty()
+            }
+
             labeler.process(InputImage.fromBitmap(photo, 0))
                 .addOnSuccessListener { labels ->
-                    _scans.trySend(
-                        ScanResult(photoPath, labels.map { ScanLabel(it.text, it.confidence) })
-                    )
+                    val mlkit = labels.map { ScanLabel(it.text, it.confidence) }
+                    Log.d(TAG, "ML Kit: ${mlkit.take(3).resumo()}")
+                    Log.d(TAG, "Modelo próprio: ${propria.take(3).resumo()}")
+                    val escolhidos = if (USAR_MODELO_PROPRIO && propria.isNotEmpty()) propria else mlkit
+                    _scans.trySend(ScanResult(photoPath, escolhidos))
                     _uiState.value = CameraUiState.Ready
                 }
                 .addOnFailureListener {
@@ -94,12 +104,20 @@ class CameraViewModel : ViewModel() {
 
     override fun onCleared() {
         labeler.close()
+        classificador?.fechar()
     }
 
     private companion object {
+        const val TAG = "PontoVerde"
         const val MAX_SIDE = 1280
+
+        // true: usa o modelo treinado por nós. false: só o ML Kit (para comparar).
+        const val USAR_MODELO_PROPRIO = true
     }
 }
+
+private fun List<ScanLabel>.resumo() =
+    joinToString { "${it.text} ${"%.2f".format(it.confidence)}" }
 
 private fun Bitmap.rotate(degrees: Int): Bitmap {
     if (degrees == 0) return this

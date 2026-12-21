@@ -61,6 +61,10 @@ object LabelMapper {
         "jar" to Regra("Frasco de vidro", TipoEcoponto.VERDE, PASSOS_VIDRO),
         "wine" to Regra("Garrafa de vidro", TipoEcoponto.VERDE, PASSOS_VIDRO),
         "battery" to Regra("Pilha", TipoEcoponto.PILHAO, PASSOS_PILHA),
+        // Classes do modelo treinado por nós (labels.txt)
+        "plastic" to Regra("Plástico", TipoEcoponto.AMARELO, PASSOS_EMBALAGEM),
+        "metal" to Regra("Metal", TipoEcoponto.AMARELO, PASSOS_EMBALAGEM),
+        "glass" to Regra("Vidro", TipoEcoponto.VERDE, PASSOS_VIDRO),
     )
 
     /**
