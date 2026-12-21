@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.pontoverde.data.AuthRepository
+import com.example.pontoverde.data.contarDoMes
 import com.example.pontoverde.data.local.AppDatabase
 import com.example.pontoverde.data.local.HistoryEntry
 import com.example.pontoverde.ui.profile.BinStat
@@ -22,7 +23,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -57,7 +57,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     // O estado muda aqui dentro (privado); o ecrã só vê a versão que não se pode alterar.
     // Começa com o nome, o email e a lista vazios, e são preenchidos pelo utilizador e pelo Room.
     private val _uiState = MutableStateFlow(
-        ProfileUiState(userName = "", email = "", activities = emptyList())
+        ProfileUiState(userName = "", email = "", stats = barrasDoMes(emptyList()), activities = emptyList())
     )
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
@@ -98,15 +98,18 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     private fun observarHistorico(uid: String?) {
         tarefaDoHistorico?.cancel()
         if (uid == null) {
-            _uiState.update { it.copy(activities = emptyList()) }
+            _uiState.update { it.copy(stats = barrasDoMes(emptyList()), activities = emptyList()) }
             return
         }
         tarefaDoHistorico = viewModelScope.launch {
-            dao.observar(uid)
-                .map { entradas -> entradas.map { it.paraAtividade() } }
-                .collect { atividades ->
-                    _uiState.update { it.copy(activities = atividades) }
+            dao.observar(uid).collect { entradas ->
+                _uiState.update {
+                    it.copy(
+                        activities = entradas.map { entrada -> entrada.paraAtividade() },
+                        stats = barrasDoMes(entradas),
+                    )
                 }
+            }
         }
     }
 
@@ -114,6 +117,17 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         firebaseAuth.removeAuthStateListener(ouvinteDoUtilizador)
     }
+}
+
+// As barras do cartão "Este mês": quantos registos deste mês há em cada ecoponto.
+private fun barrasDoMes(entradas: List<HistoryEntry>): List<BinStat> {
+    val contagem = contarDoMes(entradas)
+    return listOf(
+        BinStat("Amarelo", contagem["AMARELO"] ?: 0, EcoColors.Yellow),
+        BinStat("Azul", contagem["AZUL"] ?: 0, EcoColors.Blue),
+        BinStat("Vidro", contagem["VERDE"] ?: 0, EcoColors.GreenLight),
+        BinStat("Pilhão", contagem["PILHAO"] ?: 0, EcoColors.Red),
+    )
 }
 
 // Converte uma entrada do Room (HistoryEntry) numa linha da lista do Perfil (RecyclingActivity).
@@ -163,7 +177,7 @@ private fun formatarData(millis: Long): String {
     }
 }
 
-// Dados fictícios das barras do mês. Ainda não vêm do histórico.
+// Dados fictícios das barras do mês, só para a pré-visualização.
 private val sampleStats = listOf(
     BinStat("Amarelo", 12, EcoColors.Yellow),
     BinStat("Azul", 7, EcoColors.Blue),
