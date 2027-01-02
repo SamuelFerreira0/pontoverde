@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.pontoverde.data.HistoryRepository
 import com.example.pontoverde.data.LabelMapper
 import com.example.pontoverde.data.ScanResult
+import com.example.pontoverde.data.SyncWorker
 import com.example.pontoverde.data.WasteInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -61,6 +62,7 @@ class ResultViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             try {
                 repository.save(state.id, state.waste)
+                SyncWorker.agendar(getApplication())
                 updateScan(state.id) { it.copy(saving = false, saved = true) }
                 refresh(state.id)
             } catch (e: CancellationException) {
