@@ -1,5 +1,9 @@
 package com.example.pontoverde.ui.permissions
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +24,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -49,6 +55,28 @@ fun PermissionsScreen(
     onSimularNegada: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+
+    // Janela do Android que pede a localização. Aceite ou recusada, a app continua:
+    // sem localização, o mapa usa um ponto de teste e deixa ativá-la mais tarde.
+    // (A câmara é pedida pelo próprio ecrã da Câmara.)
+    val pedirLocalizacao = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { onPermitir() }
+
+    val aoPermitir: () -> Unit = {
+        val jaTem = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (jaTem) {
+            onPermitir()
+        } else {
+            pedirLocalizacao.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
+    }
+
     CompositionLocalProvider(LocalContentColor provides Texto) {
         Column(
             modifier = modifier
@@ -117,7 +145,7 @@ fun PermissionsScreen(
                         spotColor = Verde.copy(alpha = 0.22f)
                     )
                     .background(Verde, RoundedCornerShape(25.dp))
-                    .clickable(onClick = onPermitir)
+                    .clickable(onClick = aoPermitir)
                     .padding(horizontal = 22.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically
@@ -255,4 +283,4 @@ private fun PermissaoItem(
 @Composable
 private fun PermissionsScreenPreview() {
     PontoverdeTheme { PermissionsScreen() }
-}
+}

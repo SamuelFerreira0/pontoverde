@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -55,6 +57,7 @@ fun MapaOsm(
     longitude: Double,
     pedidoCentrar: Int,
     rota: Rota?,
+    seguir: Boolean,            // com uma rota ativa, o mapa acompanha a minha posição
     onPinClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -87,9 +90,17 @@ fun MapaOsm(
         }
     }
 
-    // Centra no utilizador ao abrir e sempre que se carrega no botão de centrar
-    LaunchedEffect(latitude, longitude, pedidoCentrar) {
-        mapView.controller.animateTo(GeoPoint(latitude, longitude))
+    // Centra no utilizador ao abrir e sempre que se pede (botão de centrar, primeiro sinal do GPS).
+    // Não centra a cada posição nova, senão o mapa saltava enquanto o utilizador o arrasta.
+    val posicaoAtual by rememberUpdatedState(GeoPoint(latitude, longitude))
+    LaunchedEffect(pedidoCentrar) {
+        mapView.controller.animateTo(posicaoAtual)
+    }
+
+    // Com uma rota ativa, o mapa segue-me a cada posição NOVA
+    // (não ao ligar a rota, para primeiro se ver a rota inteira)
+    LaunchedEffect(latitude, longitude) {
+        if (seguir) mapView.controller.animateTo(GeoPoint(latitude, longitude))
     }
 
     // Quando escolhes outro ecoponto, o mapa desliza até ele
@@ -159,4 +170,4 @@ fun MapaOsm(
             mapa.invalidate()   // redesenha o mapa
         }
     )
-}
+}

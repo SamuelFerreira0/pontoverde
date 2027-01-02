@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.pontoverde.data.Ecoponto
 import com.example.pontoverde.data.EcopontoRepository
 import com.example.pontoverde.data.FavoritosRepository
+import com.example.pontoverde.data.LocalizacaoRepository
 import com.example.pontoverde.data.ModoTransporte
 import com.example.pontoverde.data.Rota
 import com.example.pontoverde.data.RotaRepository
@@ -21,7 +22,8 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
 
-// Ponto de teste, no centro dos ecopontos. No CP4 passa a ser a localização real.
+// Ponto de teste, no centro dos ecopontos: usado enquanto não há localização real
+// (sem permissão, GPS desligado ou à espera do primeiro sinal).
 private const val LAT_TESTE = 41.6990
 private const val LON_TESTE = -8.8320
 
@@ -33,6 +35,10 @@ data class MapUiState(
     val latitude: Double = LAT_TESTE,
     val longitude: Double = LON_TESTE,
     val erro: Boolean = false,
+    val localizacaoReal: Boolean = false,   // true quando latitude/longitude vêm do GPS
+    // --- Seguir a rota enquanto ando ---
+    val restanteMetros: Double? = null,     // quanto falta, ao longo da linha (null = ainda não calculado)
+    val restanteSegundos: Double? = null,   // quanto tempo falta
     // --- Rota (CP3) ---
     val modo: ModoTransporte = ModoTransporte.A_PE,   // a pé ou de carro
     val rota: Rota? = null,                 // a rota real até ao ecoponto selecionado (null = sem rota)
@@ -55,10 +61,18 @@ data class MapUiState(
     val tiposDisponiveis: List<TipoEcoponto>
         get() = ecopontos.flatMap { it.tipos }.distinct().sortedBy { it.ordinal }
 
-    /** O ecoponto escolhido; se não houver nenhum, o mais próximo (em linha reta). */
+    /** O ecoponto visível mais próximo de mim (em linha reta). */
+    val maisProximo: Ecoponto?
+        get() = visiveis.minByOrNull { it.distanciaMetros(latitude, longitude) }
+
+    /** Estou a mais de 50 km do ecoponto mais perto? (os ecopontos da app são de Viana do Castelo) */
+    val longeDosEcopontos: Boolean
+        get() = localizacaoReal &&
+            (maisProximo?.distanciaMetros(latitude, longitude) ?: 0.0) > 50_000
+
+    /** O ecoponto escolhido; se não houver nenhum, o mais próximo. */
     val selecionado: Ecoponto?
-        get() = visiveis.firstOrNull { it.id == selecionadoId }
-            ?: visiveis.minByOrNull { it.distanciaMetros(latitude, longitude) }
+        get() = visiveis.firstOrNull { it.id == selecionadoId } ?: maisProximo
 }
 
 class MapViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,20 +80,98 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private val repositorio = EcopontoRepository(application)
     private val rotaRepositorio = RotaRepository()
     private val favoritosRepositorio = FavoritosRepository(application)
+    private val localizacaoRepositorio = LocalizacaoRepository(application)
 
     private val _estado = MutableStateFlow(MapUiState())
 
     // O pedido de rota em curso, para o poder cancelar se o utilizador mudar de ideias
     private var pedidoRota: Job? = null
+
+    // A escuta da localização, para não a ligar duas vezes
+    private var escutaLocalizacao: Job? = null
+
+    // Quando foi pedida a última rota nova por desvio (para não gastar a quota da API)
+    private var ultimoRecalculo = 0L
+
+    // true se fui eu (o "Iniciar rota") que fixei o destino; ao acabar a rota, o painel volta ao mais perto
+    private var destinoFixadoPelaRota = false
     val estado: StateFlow<MapUiState> = _estado.asStateFlow()
 
     init {
         carregarEcopontos()
         observarFavoritos()
+        iniciarLocalizacao()
+    }
+
+    /**
+     * Começa a ouvir a posição real do utilizador (sensor GPS / rede).
+     * Sem permissão, não faz nada e o mapa continua no ponto de teste.
+     * Chamado quando o ViewModel nasce e outra vez quando o utilizador dá a permissão no mapa.
+     */
+    fun iniciarLocalizacao() {
+        if (escutaLocalizacao?.isActive == true) return
+        if (!localizacaoRepositorio.temPermissao()) return
+        escutaLocalizacao = viewModelScope.launch {
+            localizacaoRepositorio.posicoes().collect { posicao ->
+                // O "mais perto" e a distância no painel são recalculados sozinhos (vêm do estado)
+                _estado.update {
+                    it.copy(
+                        latitude = posicao.latitude,
+                        longitude = posicao.longitude,
+                        localizacaoReal = true
+                    )
+                }
+                acompanharRota()
+            }
+        }
+    }
+
+    /**
+     * Com uma rota ativa, a cada posição nova:
+     * 1. se cheguei ao ecoponto (menos de 20 m), termina a rota e avisa;
+     * 2. atualiza a distância e o tempo que faltam (na app, sem pedidos à API);
+     * 3. se me afastei mais de 40 m da linha, pede uma rota nova (no máximo de 30 em 30 s).
+     */
+    private fun acompanharRota() {
+        val atual = _estado.value
+        val rota = atual.rota ?: return
+        val destino = atual.selecionado ?: return
+
+        // 1. Chegada
+        if (destino.distanciaMetros(atual.latitude, atual.longitude) < 20) {
+            cancelarPedidoRota()
+            _estado.update {
+                it.copy(
+                    rota = null, restanteMetros = null, restanteSegundos = null,
+                    selecionadoId = soltarDestino(it.selecionadoId),
+                    aviso = "Chegaste ao ecoponto! ♻️"
+                )
+            }
+            return
+        }
+
+        // 2. Quanto falta
+        val progresso = rota.progresso(atual.latitude, atual.longitude)
+        val comprimento = rota.comprimentoLinha
+        val fracao = if (comprimento > 0) progresso.restanteMetros / comprimento else 1.0
+        _estado.update {
+            it.copy(
+                restanteMetros = progresso.restanteMetros,
+                restanteSegundos = rota.duracaoSegundos * fracao
+            )
+        }
+
+        // 3. Desvio: enganei-me no caminho?
+        val agora = System.currentTimeMillis()
+        if (progresso.desvioMetros > 40 && !atual.aCarregarRota && agora - ultimoRecalculo > 30_000) {
+            ultimoRecalculo = agora
+            iniciarRota()   // nova rota a partir de onde estou agora; a antiga fica até chegar a nova
+        }
     }
 
     /** Lê os ecopontos da Room (numa corrotina: a Room não deixa ler na thread principal). */
     private fun carregarEcopontos() {
+        _estado.update { it.copy(erro = false) }
         viewModelScope.launch {
             try {
                 val lista = repositorio.obterTodos()
@@ -103,6 +195,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    /** "Tentar outra vez" quando os ecopontos falharam a carregar. */
+    fun recarregarEcopontos() = carregarEcopontos()
 
     /** Fica à escuta da tabela "favoritos": sempre que muda, o estado é atualizado sozinho. */
     private fun observarFavoritos() {
@@ -170,7 +265,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                 rota = null,
                 erroRota = null,
                 aviso = if (existe) null
-                else "Ainda não há ecopontos deste tipo no mapa. A mostrar todos."
+                        else "Ainda não há ecopontos deste tipo no mapa. A mostrar todos."
             )
         }
     }
@@ -178,6 +273,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     /** Toca num pin. Se for outro ecoponto, a rota antiga deixa de servir. */
     fun selecionar(id: String) {
         if (_estado.value.selecionadoId == id) return
+        destinoFixadoPelaRota = false
         cancelarPedidoRota()
         _estado.update { it.copy(selecionadoId = id, rota = null, erroRota = null) }
     }
@@ -201,7 +297,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
         val destino = atual.selecionado ?: return   // sem ecoponto, não há rota
         if (atual.aCarregarRota) return              // já está a pedir: não repete o pedido
 
-        _estado.update { it.copy(aCarregarRota = true, erroRota = null) }
+        // Fixa o destino: enquanto ando, o "mais perto" pode mudar, mas a rota continua para este
+        if (atual.selecionadoId == null) destinoFixadoPelaRota = true
+        _estado.update { it.copy(aCarregarRota = true, erroRota = null, selecionadoId = destino.id, aviso = null) }
 
         // Corrotina: o pedido à internet corre sem bloquear o ecrã.
         // viewModelScope: se o ViewModel for destruído, o pedido é cancelado sozinho.
@@ -212,7 +310,9 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
                     latChegada = destino.latitude, lonChegada = destino.longitude,
                     modo = atual.modo
                 )
-                _estado.update { it.copy(rota = rota, aCarregarRota = false) }
+                _estado.update {
+                    it.copy(rota = rota, aCarregarRota = false, restanteMetros = null, restanteSegundos = null)
+                }
             } catch (e: CancellationException) {
                 throw e   // o pedido foi cancelado (o ViewModel acabou): não é um erro
             } catch (e: Exception) {
@@ -226,6 +326,7 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     private fun mensagemDeErro(e: Exception): String = when (e) {
         is HttpException -> when (e.code()) {
             401, 403 -> "A chave do OpenRouteService é inválida (erro ${e.code()})."
+            400 -> "Não foi possível calcular a rota: o ecoponto está demasiado longe."
             404 -> "Não há caminho até este ecoponto."
             429 -> "Limite de pedidos atingido. Tenta daqui a pouco."
             else -> "O servidor de rotas respondeu com erro ${e.code()}."
@@ -237,7 +338,17 @@ class MapViewModel(application: Application) : AndroidViewModel(application) {
     /** "Terminar rota": apaga a rota do mapa. */
     fun terminarRota() {
         cancelarPedidoRota()
-        _estado.update { it.copy(rota = null, erroRota = null) }
+        _estado.update { it.copy(rota = null, erroRota = null, selecionadoId = soltarDestino(it.selecionadoId)) }
+    }
+
+    /**
+     * No fim de uma rota: se o destino foi fixado pelo "Iniciar rota" (e não por um toque num pin),
+     * larga-o, para o painel voltar a mostrar o ecoponto mais perto de onde estou agora.
+     */
+    private fun soltarDestino(selecionadoId: String?): String? {
+        val soltar = destinoFixadoPelaRota
+        destinoFixadoPelaRota = false
+        return if (soltar) null else selecionadoId
     }
 
     /**

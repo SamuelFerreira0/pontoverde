@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DirectionsWalk
 import androidx.compose.material.icons.filled.Star
@@ -38,6 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pontoverde.data.Ecoponto
 import com.example.pontoverde.data.ModoTransporte
+import com.example.pontoverde.data.minutosDe
+import com.example.pontoverde.data.textoDistancia
 import com.example.pontoverde.data.TipoEcoponto
 import com.example.pontoverde.ui.theme.PontoverdeTheme
 import com.example.pontoverde.viewmodel.MapUiState
@@ -77,8 +82,7 @@ data class EcopontoUi(
     val rua: String,
     val detalhe: String,
     val distancia: String,
-    val tempoAPe: String,
-    val disponivel: Boolean
+    val tempoAPe: String
 )
 
 private class MarcadorFalso(
@@ -121,8 +125,7 @@ private fun Ecoponto.paraUi(lat: Double, lon: Double, filtro: TipoEcoponto?): Ec
         detalhe = tipos.joinToString(" · ") { it.nome },
         // Estimativa em linha reta (≈). Quando há rota, o painel mostra os valores reais da API.
         distancia = if (metros >= 1000) "≈ %.1f km".format(metros / 1000) else "≈ ${metros.roundToInt()} m",
-        tempoAPe = "≈ ${minutosAPe(lat, lon)} min",
-        disponivel = true
+        tempoAPe = "≈ ${minutosAPe(lat, lon)} min"
     )
 }
 
@@ -136,6 +139,13 @@ fun MapScreen(
     viewModel: MapViewModel = viewModel()
 ) {
     val estado by viewModel.estado.collectAsState()
+
+    // Janela do Android que pede a localização; se o utilizador aceitar, o mapa passa a usar o GPS
+    val pedirLocalizacao = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { respostas ->
+        if (respostas.values.any { it }) viewModel.iniciarLocalizacao()
+    }
 
     // Se o mapa foi aberto a partir do Resultado, aplica o filtro do objeto uma vez
     LaunchedEffect(filtroPedido) {
@@ -154,6 +164,12 @@ fun MapScreen(
         onModo = viewModel::alterarModo,            // aviso de ação → ViewModel (a pé / carro)
         onFavorito = viewModel::alternarFavorito,   // ⭐ no painel → ViewModel → Room
         onSoFavoritos = viewModel::alternarSoFavoritos, // chip "Favoritos"
+        onRecarregar = viewModel::recarregarEcopontos,  // "Tentar outra vez" se falhar
+        onAtivarLocalizacao = {                          // pede a permissão ao Android
+            pedirLocalizacao.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        },
         onSinalizar = onSinalizar,
         onCentrar = onCentrar,
         modifier = modifier
@@ -171,6 +187,8 @@ private fun MapContent(
     onModo: (ModoTransporte) -> Unit,
     onFavorito: (String) -> Unit,
     onSoFavoritos: () -> Unit,
+    onRecarregar: () -> Unit,
+    onAtivarLocalizacao: () -> Unit,
     onSinalizar: () -> Unit,
     onCentrar: () -> Unit,
     modifier: Modifier = Modifier
@@ -183,6 +201,10 @@ private fun MapContent(
     val centrar: () -> Unit = {
         pedidoCentrar++
         onCentrar()
+    }
+    // Quando chega o primeiro sinal do GPS, o mapa vai até à posição real
+    LaunchedEffect(estado.localizacaoReal) {
+        if (estado.localizacaoReal) pedidoCentrar++
     }
 
     CompositionLocalProvider(LocalContentColor provides Texto) {
@@ -225,6 +247,7 @@ private fun MapContent(
                     longitude = estado.longitude,
                     pedidoCentrar = pedidoCentrar,
                     rota = estado.rota,
+                    seguir = estado.rota != null && estado.localizacaoReal,   // com rota, o mapa segue-me
                     onPinClick = onSelecionar,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -251,7 +274,7 @@ private fun MapContent(
                     .statusBarsPadding()
                     .padding(top = 10.dp)
             ) {
-                BarraPesquisa(centrar, Modifier.padding(horizontal = 14.dp))
+                BarraTitulo(estado.visiveis.size, centrar, Modifier.padding(horizontal = 14.dp))
                 Spacer(Modifier.height(10.dp))
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -274,6 +297,59 @@ private fun MapContent(
                             .background(AmareloClaro, RoundedCornerShape(10.dp))
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     )
+                }
+                // Sem localização real: avisa e deixa ativar (o mapa usa um ponto de teste)
+                if (!estado.localizacaoReal && !emPreview) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .background(Color(0xFFE3F2FD), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Localização desligada: a usar um ponto de teste. ", fontSize = 11.sp, color = Texto)
+                        Text(
+                            "Ativar",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF1565C0),
+                            modifier = Modifier.clickable(onClick = onAtivarLocalizacao)
+                        )
+                    }
+                }
+                // Localização real, mas longe de Viana do Castelo (por exemplo, o emulador na Califórnia)
+                if (estado.longeDosEcopontos) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Estás longe dos ecopontos da app (Viana do Castelo). As distâncias e rotas podem não funcionar.",
+                        fontSize = 11.sp,
+                        color = Texto,
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .background(AmareloClaro, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+                // Os ecopontos não carregaram: mensagem e "Tentar outra vez"
+                if (estado.erro) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .padding(horizontal = 14.dp)
+                            .background(Color(0xFFFDECEA), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Não foi possível carregar os ecopontos. ", fontSize = 11.sp, color = Color(0xFFC62828))
+                        Text(
+                            "Tentar outra vez",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFC62828),
+                            modifier = Modifier.clickable(onClick = onRecarregar)
+                        )
+                    }
                 }
                 // Aviso curto, por exemplo quando o tipo do objeto ainda não tem ecopontos no mapa
                 estado.aviso?.let { aviso ->
@@ -307,7 +383,11 @@ private fun MapContent(
                     // Com rota: distância e tempo REAIS da API. Sem rota: a estimativa em linha reta.
                     // De carro não há estimativa de tempo (os 80 m/min só servem a pé).
                     val ui = when {
-                        rota != null -> estimativa.copy(distancia = rota.distanciaTexto, tempoAPe = "${rota.minutos} min")
+                        // Com rota: o que FALTA (atualizado enquanto ando); antes da 1.ª posição, o total da API
+                        rota != null -> estimativa.copy(
+                            distancia = textoDistancia(estado.restanteMetros ?: rota.distanciaMetros),
+                            tempoAPe = "${minutosDe(estado.restanteSegundos ?: rota.duracaoSegundos)} min"
+                        )
                         estado.modo == ModoTransporte.CARRO -> estimativa.copy(tempoAPe = "—")
                         else -> estimativa
                     }
@@ -323,6 +403,7 @@ private fun MapContent(
                         erroRota = estado.erroRota,
                         modo = estado.modo,
                         onModo = onModo,
+                        eMaisProximo = selecionado.id == estado.maisProximo?.id,
                         eFavorito = selecionado.id in estado.favoritos,
                         onFavorito = { onFavorito(selecionado.id) },
                         onSinalizar = onSinalizar
@@ -440,7 +521,8 @@ private fun Pin(m: MarcadorFalso, onClick: () -> Unit, modifier: Modifier = Modi
 }
 
 @Composable
-private fun BarraPesquisa(onCentrar: () -> Unit, modifier: Modifier = Modifier) {
+/** Barra de cima: quantos ecopontos estão no mapa, e o botão de centrar. */
+private fun BarraTitulo(quantos: Int, onCentrar: () -> Unit, modifier: Modifier = Modifier) {
     val forma = RoundedCornerShape(26.dp)
     Row(
         modifier = modifier
@@ -452,8 +534,15 @@ private fun BarraPesquisa(onCentrar: () -> Unit, modifier: Modifier = Modifier) 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Icon(Icons.Outlined.Search, null)
-        Text("Ecopontos perto de ti", Modifier.weight(1f), color = Color(0xFF454146), fontSize = 14.sp)
+        Icon(Icons.Outlined.Recycling, null, tint = Verde)
+        Text(
+            when (quantos) {
+                0 -> "Nenhum ecoponto neste filtro"
+                1 -> "1 ecoponto perto de ti"
+                else -> "$quantos ecopontos perto de ti"
+            },
+            Modifier.weight(1f), color = Color(0xFF454146), fontSize = 14.sp
+        )
         Box(
             Modifier.size(40.dp).background(VerdeClaro, CircleShape).clickable(onClick = onCentrar),
             contentAlignment = Alignment.Center
@@ -526,6 +615,7 @@ private fun PainelEcoponto(
     onModo: (ModoTransporte) -> Unit,
     eFavorito: Boolean,         // este ecoponto está nos favoritos?
     onFavorito: () -> Unit,     // toque na ⭐
+    eMaisProximo: Boolean,      // o selecionado é o mais próximo de mim?
     onSinalizar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -546,8 +636,8 @@ private fun PainelEcoponto(
         )
         Spacer(Modifier.height(12.dp))
 
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            // Etiqueta fixa amarela como no mockup
+        // "Mais próximo" só aparece quando o ecoponto do painel é mesmo o mais próximo de mim
+        if (eMaisProximo) {
             Text(
                 "Mais próximo",
                 modifier = Modifier
@@ -556,13 +646,6 @@ private fun PainelEcoponto(
                 color = Color(0xFF5F4A00),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
-            )
-            Spacer(Modifier.weight(1f))
-            Box(Modifier.size(7.dp).background(Color(0xFF43A047), CircleShape))
-            Spacer(Modifier.width(5.dp))
-            Text(
-                if (ecoponto.disponivel) "Disponível" else "Cheio",
-                color = Verde, fontSize = 10.sp, fontWeight = FontWeight.Bold
             )
         }
 
@@ -736,7 +819,8 @@ private fun MapScreenPreview() {
                 )
             ),
             onFiltro = {}, onSelecionar = {}, onIniciarRota = {}, onTerminarRota = {},
-            onModo = {}, onFavorito = {}, onSoFavoritos = {}, onSinalizar = {}, onCentrar = {}
+            onModo = {}, onFavorito = {}, onSoFavoritos = {}, onRecarregar = {}, onAtivarLocalizacao = {},
+            onSinalizar = {}, onCentrar = {}
         )
     }
-}
+}
